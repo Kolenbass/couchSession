@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Монитор /api (GET / POST / PUT / DELETE)</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: Consolas, "Courier New", monospace;
+    }
+
+    body {
+      background-color: #ffffff;
+      color: #000000;
+      font-size: 16px;
+      line-height: 1.5;
+      padding: 24px 16px;
+    }
+
+    .container {
+      max-width: 1040px;
+      margin: 0 auto;
+    }
+
+    .header {
+      border: 2px solid #000000;
+      padding: 18px 22px;
+      margin-bottom: 20px;
+    }
+
+    .header-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 14px;
+    }
+
+    h1 {
+      font-size: 22px;
+      font-weight: 700;
+    }
+
+    .status-bar {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    .badge {
+      border: 2px solid #000000;
+      padding: 4px 12px;
+    }
+
+    .badge.ok {
+      background-color: #000000;
+      color: #ffffff;
+    }
+
+    .badge.err {
+      background-color: #ffffff;
+      color: #000000;
+    }
+
+    .commands-box {
+      border-top: 1px solid #000000;
+      padding-top: 12px;
+      font-size: 14px;
+      display: grid;
+      gap: 6px;
+    }
+
+    .cmd-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .cmd-method {
+      font-weight: 700;
+      min-width: 68px;
+    }
+
+    .cmd-text {
+      background-color: #f4f4f4;
+      border: 1px solid #cccccc;
+      padding: 1px 6px;
+      word-break: break-all;
+    }
+
+    .empty-box {
+      border: 2px dashed #000000;
+      padding: 48px 20px;
+      text-align: center;
+      font-size: 18px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 18px;
+    }
+
+    @media (max-width: 900px) {
+      .grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    @media (max-width: 600px) {
+      .grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .card {
+      border: 2px solid #000000;
+      background-color: #ffffff;
+      padding: 16px;
+      transition: background-color 0.25s ease;
+    }
+
+    .card.flash {
+      background-color: #e5e5e5;
+    }
+
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #000000;
+      padding-bottom: 8px;
+      margin-bottom: 12px;
+      font-weight: 700;
+      font-size: 17px;
+    }
+
+    .card-id {
+      background-color: #000000;
+      color: #ffffff;
+      padding: 2px 8px;
+      font-size: 14px;
+    }
+
+    .card-json {
+      background-color: #f8f8f8;
+      border: 1px solid #000000;
+      padding: 10px;
+      font-size: 15px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+
+    <header class="header">
+      <div class="header-top">
+        <h1>Живой монитор: GET http://45.147.178.218/api</h1>
+        <div class="status-bar">
+          <span id="conn-badge" class="badge">Подключение...</span>
+          <span id="count-badge" class="badge">Записей: 0</span>
+        </div>
+      </div>
+
+      <div class="commands-box">
+        <div class="cmd-row">
+          <span class="cmd-method">POST:</span>
+          <code class="cmd-text">curl -X POST http://45.147.178.218/api -d '{"student":"Ivanov","age":18}'</code>
+        </div>
+        <div class="cmd-row">
+          <span class="cmd-method">PUT:</span>
+          <code class="cmd-text">curl -X PUT http://45.147.178.218/api/1 -d '{"student":"Ivanov","age":19}'</code>
+        </div>
+        <div class="cmd-row">
+          <span class="cmd-method">DELETE:</span>
+          <code class="cmd-text">curl -X DELETE http://45.147.178.218/api/1</code>
+        </div>
+      </div>
+    </header>
+
+    <div id="empty-state" class="empty-box">
+      База пуста. Отправьте POST-запрос через curl.
+    </div>
+
+    <main id="cards-grid" class="grid"></main>
+
+  </div>
+
+  <script>
+    // Если открыто с самого сервера (45.147.178.218), бьём в '/api', иначе по полному IP
+    const API_URL = (window.location.hostname === '45.147.178.218')
+      ? '/api'
+      : 'http://45.147.178.218/api';
+
+    const connBadge = document.getElementById('conn-badge');
+    const countBadge = document.getElementById('count-badge');
+    const emptyState = document.getElementById('empty-state');
+    const cardsGrid = document.getElementById('cards-grid');
+
+    // Храним прошлые снимки JSON каждой карточки, чтобы подсвечивать только изменившиеся
+    let previousSnapshot = {};
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    function renderItems(itemsObj) {
+      const entries = Object.entries(itemsObj || {});
+      countBadge.textContent = `Записей: ${entries.length}`;
+
+      if (entries.length === 0) {
+        emptyState.style.display = 'block';
+        cardsGrid.innerHTML = '';
+        previousSnapshot = {};
+        return;
+      }
+
+      emptyState.style.display = 'none';
+      const nextSnapshot = {};
+      const htmlParts = [];
+
+      entries.forEach(([id, data]) => {
+        const serialized = JSON.stringify(data, null, 2);
+        nextSnapshot[id] = serialized;
+
+        // Подсвечиваем карточку, если она новая или её содержимое изменилось через PUT
+        const isChanged = previousSnapshot[id] !== serialized;
+        const titleText = (data && typeof data === 'object' && data.student)
+          ? escapeHtml(data.student)
+          : 'Запись';
+
+        htmlParts.push(`
+          <article class="card ${isChanged ? 'flash' : ''}" data-id="${escapeHtml(id)}">
+            <div class="card-head">
+              <span>${titleText}</span>
+              <span class="card-id">ID #${escapeHtml(id)}</span>
+            </div>
+            <pre class="card-json">${escapeHtml(serialized)}</pre>
+          </article>
+        `);
+      });
+
+      cardsGrid.innerHTML = htmlParts.join('');
+      previousSnapshot = nextSnapshot;
+
+      // Снимаем подсветку через 400 мс
+      setTimeout(() => {
+        document.querySelectorAll('.card.flash').forEach(el => el.classList.remove('flash'));
+      }, 400);
+    }
+
+    async function pollApi() {
+      try {
+        const res = await fetch(API_URL, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const payload = await res.json();
+
+        connBadge.textContent = 'ONLINE (1.5s)';
+        connBadge.className = 'badge ok';
+
+        renderItems(payload.items || {});
+      } catch (err) {
+        connBadge.textContent = `OFFLINE (${err.message})`;
+        connBadge.className = 'badge err';
+      }
+    }
+
+    pollApi();
+    setInterval(pollApi, 1500);
+  </script>
+</body>
+</html>
