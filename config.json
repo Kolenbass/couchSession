@@ -1,0 +1,19 @@
+{
+  "student": "Николай Колупаев",
+  "age": 18,
+  "modules": [
+    "github",
+    "html",
+    "git bash",
+    "git",
+    "ssh",
+    "nginx"
+  ],
+  "deploy": {
+    "group": "ИР11-26-11",
+    "folder": "kolupaev",
+    "host": "45.147.178.218",
+    "readyForCurl": true
+  },
+  "generatedAt": "2026-11-30T20:36:05.396Z"
+}

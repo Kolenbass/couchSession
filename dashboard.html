@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Реестр команды (dashboard.html) — Импорт JSON-конфигов</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; }
+    code, pre { font-family: 'JetBrains Mono', monospace; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen py-8 px-4">
+
+  <!-- Главный контейнер дашборда -->
+  <div class="max-w-6xl mx-auto">
+
+    <!-- Шапка реестра и панель управления гонкой -->
+    <header class="bg-slate-900 border border-slate-800 rounded-2xl p-6 mb-6 shadow-xl">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+        <div>
+          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-semibold uppercase tracking-wider mb-2">
+            Шаг 2 • Серверный реестр команды (JSON.parse)
+          </div>
+          <h1 class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">Сводный реестр разработчиков группы</h1>
+          <p class="text-slate-400 text-sm mt-1">Скачайте файлы <code class="text-sky-300 bg-slate-800 px-1.5 py-0.5 rounded">config.json</code> одногруппников через <code class="text-amber-300 bg-slate-800 px-1.5 py-0.5 rounded">curl</code> и импортируйте их сюда.</p>
+        </div>
+
+        <!-- Счётчик собранных профилей и кнопки импорта -->
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-center min-w-[130px]">
+            <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Собрано досье</div>
+            <div id="counter-value" class="text-2xl font-extrabold text-emerald-400 leading-tight mt-0.5">0</div>
+          </div>
+
+          <!-- Скрытый input для мультизагрузки JSON -->
+          <input type="file" id="file-input" accept=".json,application/json" multiple class="hidden">
+
+          <button type="button" id="btn-import"
+            class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3.5 px-6 rounded-xl transition shadow-lg shadow-emerald-500/20 cursor-pointer text-sm">
+            Импортировать конфиг (.json)
+          </button>
+
+          <button type="button" id="btn-clear"
+            class="bg-slate-800 hover:bg-red-500/20 hover:text-red-300 hover:border-red-500/40 text-slate-300 font-semibold py-3.5 px-4 rounded-xl border border-slate-700 transition cursor-pointer text-sm">
+            Очистить
+          </button>
+        </div>
+      </div>
+
+      <!-- Подсказка по команде curl для участников -->
+      <div class="mt-5 pt-4 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-400">
+        <div>
+          <span class="text-slate-300 font-semibold">Команда сбора в терминале:</span>
+          <code class="text-sky-300 bg-slate-950 px-2 py-1 rounded ml-1">curl -sf http://45.147.178.218/фамилия/config.json -o фамилия.json</code>
+        </div>
+        <div class="text-slate-500">Поддерживается выбор сразу нескольких файлов</div>
+      </div>
+    </header>
+
+    <!-- Журнал логов импорта и ошибок парсинга (try/catch) -->
+    <div id="log-container" class="hidden mb-6 space-y-2"></div>
+
+    <!-- Пустое состояние до первой загрузки -->
+    <div id="empty-state" class="bg-slate-900/60 border-2 border-dashed border-slate-800 rounded-2xl p-12 text-center">
+      <div class="w-14 h-14 rounded-2xl bg-slate-800/80 border border-slate-700 mx-auto flex items-center justify-center text-sky-400 font-mono text-xl font-bold mb-4">
+        { }
+      </div>
+      <h2 class="text-lg font-bold text-slate-200 mb-1">Реестр пока пуст</h2>
+      <p class="text-sm text-slate-400 max-w-md mx-auto">
+        Нажмите кнопку <strong class="text-emerald-400">«Импортировать конфиг (.json)»</strong> и выберите файлы одногруппников, скачанные с сервера утилитой <code>curl</code>.
+      </p>
+    </div>
+
+    <!-- Сетка карточек загруженных разработчиков -->
+    <main id="cards-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"></main>
+
+  </div>
+
+  <script>
+    // Хранилище загруженных уникальных профилей (ключ: папка или имя студента)
+    const loadedProfiles = new Map();
+
+    const fileInput = document.getElementById('file-input');
+    const btnImport = document.getElementById('btn-import');
+    const btnClear = document.getElementById('btn-clear');
+    const cardsGrid = document.getElementById('cards-grid');
+    const emptyState = document.getElementById('empty-state');
+    const counterValue = document.getElementById('counter-value');
+    const logContainer = document.getElementById('log-container');
+
+    // Вывод системного сообщения о результате парсинга файла
+    function addLogMessage(text, type = 'success') {
+      logContainer.classList.remove('hidden');
+      const item = document.createElement('div');
+      const styles = {
+        success: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300',
+        warn: 'bg-amber-500/10 border-amber-500/30 text-amber-300',
+        error: 'bg-red-500/15 border-red-500/40 text-red-300'
+      };
+      item.className = `px-4 py-2.5 rounded-xl border text-xs font-mono flex items-center justify-between gap-3 ${styles[type] || styles.success}`;
+      item.innerHTML = `<span>${escapeHtml(text)}</span><span class="opacity-60 shrink-0">${new Date().toLocaleTimeString('ru-RU')}</span>`;
+      logContainer.prepend(item);
+
+      // Ограничиваем журнал 5 последними событиями
+      while (logContainer.children.length > 5) {
+        logContainer.removeChild(logContainer.lastChild);
+      }
+    }
+
+    // Экранирование HTML для безопасного вывода пользовательских строк
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // Отрисовка всех карточек из хранилища
+    function renderCards() {
+      counterValue.textContent = loadedProfiles.size;
+
+      if (loadedProfiles.size === 0) {
+        emptyState.classList.remove('hidden');
+        cardsGrid.innerHTML = '';
+        return;
+      }
+
+      emptyState.classList.add('hidden');
+      cardsGrid.innerHTML = '';
+
+      loadedProfiles.forEach((profile) => {
+        const modulesList = Array.isArray(profile.modules) ? profile.modules : [];
+        const deployInfo = profile.deploy && typeof profile.deploy === 'object' ? profile.deploy : {};
+        const isReady = Boolean(deployInfo.readyForCurl);
+
+        const card = document.createElement('article');
+        card.className = 'bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-2xl p-5 shadow-lg flex flex-col justify-between transition';
+
+        const modulesHtml = modulesList.length > 0
+          ? modulesList.map(m => `<span class="px-2.5 py-1 rounded-lg bg-sky-500/10 border border-sky-500/25 text-sky-300 text-xs font-mono">${escapeHtml(m)}</span>`).join('')
+          : '<span class="text-xs text-slate-500">Модули не указаны</span>';
+
+        card.innerHTML = `
+          <div>
+            <div class="flex items-start justify-between gap-2 mb-3">
+              <div>
+                <h3 class="text-lg font-bold text-white leading-snug">${escapeHtml(profile.student)}</h3>
+                <div class="text-xs text-slate-400 mt-0.5">
+                  Группа: <span class="text-slate-200 font-semibold">${escapeHtml(deployInfo.group || 'Не указана')}</span> • Возраст: <span class="text-amber-300 font-mono">${escapeHtml(profile.age)}</span>
+                </div>
+              </div>
+              <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 ${isReady ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : 'bg-slate-800 text-slate-400'}">
+                ${isReady ? 'curl: ready' : 'offline'}
+              </span>
+            </div>
+
+            <div class="mt-4">
+              <div class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold mb-2">Освоенный стек (${modulesList.length}):</div>
+              <div class="flex flex-wrap gap-1.5">${modulesHtml}</div>
+            </div>
+          </div>
+
+          <div class="mt-5 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400 font-mono">
+            <span>/${escapeHtml(deployInfo.folder || 'unknown')}/</span>
+            <span class="text-slate-500">${escapeHtml(profile._sourceFile)}</span>
+          </div>
+        `;
+
+        cardsGrid.appendChild(card);
+      });
+    }
+
+    // Чтение и валидация одного выбранного JSON-файла
+    function processJsonFile(file) {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const rawText = event.target.result;
+        try {
+          // Десериализация строки в JS-объект (выбросит SyntaxError при битом JSON)
+          const parsed = JSON.parse(rawText);
+
+          // Проверка обязательных полей схемы паспорта
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            throw new Error('Корневой элемент JSON должен быть объектом { ... }');
+          }
+          if (!parsed.student || typeof parsed.student !== 'string') {
+            throw new Error('Отсутствует обязательное строковое поле "student"');
+          }
+          if (typeof parsed.age !== 'number' || Number.isNaN(parsed.age)) {
+            throw new Error('Поле "age" должно быть числом (number)');
+          }
+          if (!Array.isArray(parsed.modules)) {
+            throw new Error('Поле "modules" должно быть массивом [ ... ]');
+          }
+
+          // Уникальный ключ для защиты от повторной загрузки одного и того же студента
+          const folderKey = (parsed.deploy && parsed.deploy.folder)
+            ? String(parsed.deploy.folder).toLowerCase().trim()
+            : parsed.student.toLowerCase().trim();
+
+          if (loadedProfiles.has(folderKey)) {
+            addLogMessage(`[ДУБЛИКАТ] Файл "${file.name}" (${parsed.student}) уже добавлен в реестр.`, 'warn');
+            return;
+          }
+
+          parsed._sourceFile = file.name;
+          loadedProfiles.set(folderKey, parsed);
+          renderCards();
+          addLogMessage(`[OK] Загружен профиль: ${parsed.student} (файл: ${file.name})`, 'success');
+
+        } catch (err) {
+          addLogMessage(`[ОШИБКА JSON] Файл "${file.name}": ${err.message}`, 'error');
+        }
+      };
+      reader.readAsText(file, 'UTF-8');
+    }
+
+    // Открытие диалога выбора файлов
+    btnImport.addEventListener('click', () => {
+      fileInput.value = '';
+      fileInput.click();
+    });
+
+    // Обработка пачки выбранных файлов
+    fileInput.addEventListener('change', (e) => {
+      const files = Array.from(e.target.files || []);
+      files.forEach(processJsonFile);
+    });
+
+    // Очистка текущего реестра
+    btnClear.addEventListener('click', () => {
+      loadedProfiles.clear();
+      logContainer.innerHTML = '';
+      logContainer.classList.add('hidden');
+      renderCards();
+    });
+
+    // Инициализация стартового экрана
+    renderCards();
+  </script>
+</body>
+</html>
